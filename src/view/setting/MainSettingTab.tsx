@@ -1,4 +1,4 @@
-import {PluginSettingTab, Setting, Notice, requestUrl} from "obsidian";
+import {PluginSettingTab, Setting, Notice} from "obsidian";
 import {createRoot, Root} from "react-dom/client";
 import {FontSizeChangeMode, NoteType, TemplatePlugin} from "../../base/enum";
 import DustCalendarPlugin from "../../main";
@@ -63,6 +63,7 @@ export default class MainSettingTab extends PluginSettingTab {
         this.displayShouldDisplayLunarInfoToggle();
         this.displayShouldDisplayHolidayInfo();
         this.displayHolidayDataSourceSetting(); // 新增调休数据源设置
+        this.displayHolidayImportSetting();
         this.displayFontSizeChangeModeSelect();
         this.displayImmutableFontSizeSlider();
         this.displayQuarterNameModeSelect();
@@ -88,50 +89,83 @@ export default class MainSettingTab extends PluginSettingTab {
 
     private displayHolidayDataSourceSetting(): void {
         const {containerEl} = this;
-        
-        let urlSetting = new Setting(containerEl);
-        urlSetting.setName("调休数据源 URL")
-            .setDesc("输入调休数据的 JSON URL。如果为空，将使用内置数据。")
+        const setting = this.plugin.database.setting;
+
+        new Setting(containerEl)
+            .setName("调休数据源 URL")
+            .setDesc("可选。留空时自动使用公共数据源（holiday-cn，自动获取当前年份及下一年份的国务院节假日安排，内置多个镜像地址）；填写后仅从该 URL 获取，支持本插件 JSON、数组、holiday-cn 及 timor.tech 等格式。")
             .addText(text => text
-                .setPlaceholder("https://example.com/holidays.json")
-                .setValue(this.plugin.database.setting.holidayDataSourceUrl)
+                .setPlaceholder("留空使用默认公共数据源")
+                .setValue(setting.holidayDataSourceUrl)
                 .onChange(async (value) => {
-                    this.plugin.database.setting.holidayDataSourceUrl = value;
+                    setting.holidayDataSourceUrl = value.trim();
+                    await this.plugin.database.saveSetting();
                 }));
 
-        let updateBtn = new Setting(containerEl);
-        updateBtn.setName("更新调休信息")
-            .setDesc("从上方配置的 URL 更新调休数据。")
+        new Setting(containerEl)
+            .setName("自动更新调休信息")
+            .setDesc("插件启动及运行期间自动获取最新调休数据（更新成功后 24 小时内不再重复请求；每年 10 月起会继续检查下一年份数据直到获取成功），失败时继续使用内置或已缓存的数据。")
+            .addToggle(toggle => {
+                toggle.setValue(setting.autoUpdateHolidayData);
+                toggle.onChange(async (value) => {
+                    setting.autoUpdateHolidayData = value;
+                    await this.plugin.database.saveSetting();
+                    if (value) {
+                        void this.plugin.holidayController.autoUpdateIfNeeded();
+                    }
+                });
+            });
+
+        const years = ChineseHolidayUtil.getYears();
+        const lastUpdateTime = setting.lastHolidayUpdateTime;
+        const statusText = `当前数据覆盖年份：${years.length > 0 ? years.join("、") : "无"}；最近更新：${lastUpdateTime > 0 ? new Date(lastUpdateTime).toLocaleString() : "从未（使用内置数据）"}。`;
+
+        new Setting(containerEl)
+            .setName("更新调休信息")
+            .setDesc(`从数据源更新调休数据。${statusText}`)
             .addButton(button => button
                 .setButtonText("立即更新")
                 .onClick(async () => {
-                    const url = this.plugin.database.setting.holidayDataSourceUrl;
-                    if (!url) {
-                        new Notice("请先配置调休数据源 URL");
+                    new Notice("开始更新调休数据...");
+                    const result = await this.plugin.holidayController.update(true);
+                    if (result.success) {
+                        this.display();
+                    }
+                }));
+    }
+
+    private displayHolidayImportSetting(): void {
+        const {containerEl} = this;
+        let importText = "";
+
+        new Setting(containerEl)
+            .setName("手动导入调休数据")
+            .setDesc("如果网络无法访问公共数据源，可粘贴 JSON 数据（支持本插件格式、holiday-cn 的 days 格式、数组格式、timor.tech 格式等）并点击导入，导入后立即生效并缓存到本地。")
+            .addTextArea(textArea => {
+                textArea.inputEl.rows = 4;
+                textArea.inputEl.style.width = "100%";
+                textArea.setPlaceholder('{"2027-01-01": {"isWork": false, "name": "元旦"}}');
+                textArea.onChange(value => {
+                    importText = value;
+                });
+            })
+            .addButton(button => button
+                .setButtonText("导入")
+                .onClick(async () => {
+                    if (importText.trim() === "") {
+                        new Notice("请先粘贴调休数据 JSON");
                         return;
                     }
-
+                    let parsed: unknown;
                     try {
-                        new Notice("开始更新调休数据...");
-                        const response = await requestUrl({url: url});
-                        if (response.status === 200) {
-                            const data = response.json;
-                            // 简单的验证
-                            if (typeof data === 'object') {
-                                this.plugin.database.setting.holidayData = data;
-                                await this.plugin.database.saveSetting();
-                                ChineseHolidayUtil.setHolidayData(data);
-                                this.plugin.calendarViewController.forceFlush();
-                                new Notice("调休数据更新成功！");
-                            } else {
-                                new Notice("数据格式错误，请检查 JSON 格式");
-                            }
-                        } else {
-                            new Notice(`更新失败，状态码: ${response.status}`);
-                        }
+                        parsed = JSON.parse(importText);
                     } catch (e) {
-                        console.error(e);
-                        new Notice(`更新出错: ${(e as any).message}`);
+                        new Notice("导入失败：JSON 解析错误，请检查数据格式");
+                        return;
+                    }
+                    const result = await this.plugin.holidayController.importData(parsed, true);
+                    if (result.success) {
+                        this.display();
                     }
                 }));
     }

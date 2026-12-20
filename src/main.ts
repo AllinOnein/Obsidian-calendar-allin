@@ -10,6 +10,7 @@ import NoteStatisticController from "./core/NoteStatisticController";
 import {CalendarViewController} from "./core/CalendarViewController";
 import {NoteType} from "./base/enum";
 import {ChineseHolidayUtil} from "./utils/ChineseHolidayUtil";
+import HolidayController from "./core/HolidayController";
 
 
 // 插件对象
@@ -22,6 +23,7 @@ export default class DustCalendarPlugin extends Plugin {
     public readonly calendarViewController: CalendarViewController;
     public readonly viewController: ViewController;
     public readonly mainSettingTab: MainSettingTab;
+    public readonly holidayController: HolidayController;
 
     constructor(app: App, manifest: PluginManifest) {
         super(app, manifest);
@@ -32,6 +34,7 @@ export default class DustCalendarPlugin extends Plugin {
         this.calendarViewController = new CalendarViewController(this);
         this.viewController = new ViewController(this);
         this.mainSettingTab = new MainSettingTab(this);
+        this.holidayController = new HolidayController(this);
     }
 
     // 插件开启时执行初始化操作
@@ -41,10 +44,17 @@ export default class DustCalendarPlugin extends Plugin {
         this.templateController.updateTemplatePlugin(this.database.setting.templatePlugin);
         this.viewController.setQuarterNameMode(this.database.setting.quarterNameMode);
 
-        // 加载自定义调休数据
+        // 加载缓存的调休数据（覆盖内置数据）
         if (this.database.setting.holidayData) {
             ChineseHolidayUtil.setHolidayData(this.database.setting.holidayData);
         }
+
+        // 启动后自动检查并更新调休数据（不阻塞插件加载）
+        void this.holidayController.autoUpdateIfNeeded();
+        // 插件长时间运行时，每 6 小时检查一次是否需要更新（成功后 24 小时内不再请求）
+        this.registerInterval(window.setInterval(() => {
+            void this.holidayController.autoUpdateIfNeeded();
+        }, 6 * 60 * 60 * 1000));
 
         // 注册日历视图
         this.registerView(VIEW_TYPE_CALENDAR, (leaf) => new CalendarView(leaf, this));
@@ -54,6 +64,13 @@ export default class DustCalendarPlugin extends Plugin {
             name: "打开日历视图",
             callback: () => {
                 DustCalendarPlugin.activateCalendarView(this);
+            }
+        });
+        this.addCommand({
+            id: "update-holiday-data",
+            name: "更新调休数据",
+            callback: async () => {
+                await this.holidayController.update(true);
             }
         });
         this.addCommand({

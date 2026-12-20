@@ -42,8 +42,10 @@ export default class PluginSetting {
     yearlyTemplateFilename: string;                         // 年度笔记模板文件名称
     yearlyNoteSearchFolder: string;                         // 年度在日历中读取的文件夹
 
-    holidayDataSourceUrl: string;                           // 调休数据源 URL
-    holidayData: any;                                       // 自定义调休数据
+    holidayDataSourceUrl: string;                           // 调休数据源 URL（为空时使用默认数据源）
+    autoUpdateHolidayData: boolean;                         // 是否自动更新调休数据
+    lastHolidayUpdateTime: number;                          // 最近一次成功更新调休数据的时间戳
+    holidayData: any;                                       // 已缓存的调休数据
 
     constructor() {
 
@@ -88,6 +90,8 @@ export default class PluginSetting {
         this.yearlyNoteSearchFolder = "";
 
         this.holidayDataSourceUrl = "";
+        this.autoUpdateHolidayData = true;
+        this.lastHolidayUpdateTime = 0;
         this.holidayData = {};
     }
 
